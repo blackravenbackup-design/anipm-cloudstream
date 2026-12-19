@@ -70,35 +70,106 @@ class AniPMProvider : MainAPI() {
         "TRENDING_DESC" to "Trending Now",
         "POPULARITY_DESC" to "Popular Anime",
         "SCORE_DESC" to "Top Rated",
+        "LATEST" to "Latest Episodes",
+        "MOVIES" to "Anime Movies",
+        "OVAS" to "OVAs & Specials",
+        "GENRE:Action" to "Action",
+        "GENRE:Adventure" to "Adventure",
+        "GENRE:Comedy" to "Comedy",
+        "GENRE:Drama" to "Drama",
+        "GENRE:Fantasy" to "Fantasy",
+        "GENRE:Romance" to "Romance",
+        "GENRE:Sci-Fi" to "Sci-Fi",
     )
 
     // =========================================================================
-    // 1. HOMEPAGE (Powered by AniList GraphQL)
+    // 1. HOMEPAGE & FILTER CATEGORIES (AniList GraphQL + anipm.pk fallback)
     // =========================================================================
     override suspend fun getMainPage(
         page: Int,
         request: MainPageRequest,
     ): HomePageResponse {
-        val sort = request.data.ifBlank { "TRENDING_DESC" }
-        val query = """
-            query (${'$'}page: Int, ${'$'}sort: [MediaSort]) {
-                Page(page: ${'$'}page, perPage: 20) {
-                    pageInfo { hasNextPage }
-                    media(type: ANIME, sort: ${'$'}sort, isAdult: false) {
-                        id
-                        format
-                        title { english romaji }
-                        coverImage { extraLarge large }
+        val key = request.data.ifBlank { "TRENDING_DESC" }
+
+        if (key == "LATEST") {
+            val latestJson = safeGetText("$mainUrl/api/anime/latest-episodes?page=$page")
+            val latest = latestJson?.let { parseJson<AniPMBrowseDto>(it) }
+            val items = latest?.items.orEmpty().mapNotNull { it.toSearchResponse() }
+            return newHomePageResponse(
+                list = HomePageList(name = request.name, list = items),
+                hasNext = latest?.hasNextPage == true,
+            )
+        }
+
+        val (query, variables) = when {
+            key == "MOVIES" -> {
+                val q = """
+                    query (${'$'}page: Int) {
+                        Page(page: ${'$'}page, perPage: 20) {
+                            pageInfo { hasNextPage }
+                            media(type: ANIME, format: MOVIE, sort: POPULARITY_DESC, isAdult: false) {
+                                id
+                                format
+                                title { english romaji }
+                                coverImage { extraLarge large }
+                            }
+                        }
                     }
-                }
+                """.trimIndent()
+                q to mapOf<String, Any>("page" to page)
             }
-        """.trimIndent()
+            key == "OVAS" -> {
+                val q = """
+                    query (${'$'}page: Int) {
+                        Page(page: ${'$'}page, perPage: 20) {
+                            pageInfo { hasNextPage }
+                            media(type: ANIME, format_in: [OVA, ONA, SPECIAL], sort: POPULARITY_DESC, isAdult: false) {
+                                id
+                                format
+                                title { english romaji }
+                                coverImage { extraLarge large }
+                            }
+                        }
+                    }
+                """.trimIndent()
+                q to mapOf<String, Any>("page" to page)
+            }
+            key.startsWith("GENRE:") -> {
+                val genre = key.removePrefix("GENRE:")
+                val q = """
+                    query (${'$'}page: Int, ${'$'}genre: String) {
+                        Page(page: ${'$'}page, perPage: 20) {
+                            pageInfo { hasNextPage }
+                            media(type: ANIME, genre: ${'$'}genre, sort: POPULARITY_DESC, isAdult: false) {
+                                id
+                                format
+                                title { english romaji }
+                                coverImage { extraLarge large }
+                            }
+                        }
+                    }
+                """.trimIndent()
+                q to mapOf<String, Any>("page" to page, "genre" to genre)
+            }
+            else -> {
+                val q = """
+                    query (${'$'}page: Int, ${'$'}sort: [MediaSort]) {
+                        Page(page: ${'$'}page, perPage: 20) {
+                            pageInfo { hasNextPage }
+                            media(type: ANIME, sort: ${'$'}sort, isAdult: false) {
+                                id
+                                format
+                                title { english romaji }
+                                coverImage { extraLarge large }
+                            }
+                        }
+                    }
+                """.trimIndent()
+                q to mapOf<String, Any>("page" to page, "sort" to listOf(key))
+            }
+        }
 
-        val response = queryAniList(
-            query = query,
-            variables = mapOf("page" to page, "sort" to listOf(sort)),
-        )
-
+        val response = queryAniList(query = query, variables = variables)
         val pageData = response?.data?.page
         val items = pageData?.media.orEmpty().mapNotNull { it.toSearchResponse() }
         if (items.isNotEmpty()) {
@@ -112,12 +183,12 @@ class AniPMProvider : MainAPI() {
         }
 
         // Fallback to anipm.pk browse API if AniList POST is unavailable
-        val siteSort = when (sort) {
-            "POPULARITY_DESC" -> "popular"
-            "SCORE_DESC" -> "popular"
+        val siteSort = when (key) {
+            "POPULARITY_DESC", "SCORE_DESC" -> "popular"
             else -> "trending"
         }
-        val browseJson = safeGetText("$mainUrl/api/anime/browse?sort=$siteSort&page=$page&limit=20")
+        val formatParam = if (key == "MOVIES") "&format=Movie" else ""
+        val browseJson = safeGetText("$mainUrl/api/anime/browse?sort=$siteSort&page=$page&limit=20$formatParam")
         val browse = browseJson?.let { parseJson<AniPMBrowseDto>(it) }
         val fallbackItems = browse?.items.orEmpty().mapNotNull { it.toSearchResponse() }
         return newHomePageResponse(
