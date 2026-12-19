@@ -27,9 +27,6 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Build extension (.cs3) and plugins.json
         run: gradle make makePluginsJson --no-daemon
 
