@@ -101,14 +101,31 @@ class AniPMProvider : MainAPI() {
 
         val pageData = response?.data?.page
         val items = pageData?.media.orEmpty().mapNotNull { it.toSearchResponse() }
-        val hasNext = pageData?.pageInfo?.hasNextPage == true
+        if (items.isNotEmpty()) {
+            return newHomePageResponse(
+                list = HomePageList(
+                    name = request.name,
+                    list = items,
+                ),
+                hasNext = pageData?.pageInfo?.hasNextPage == true,
+            )
+        }
 
+        // Fallback to anipm.pk browse API if AniList POST is unavailable
+        val siteSort = when (sort) {
+            "POPULARITY_DESC" -> "popular"
+            "SCORE_DESC" -> "popular"
+            else -> "trending"
+        }
+        val browseJson = safeGetText("$mainUrl/api/anime/browse?sort=$siteSort&page=$page&limit=20")
+        val browse = browseJson?.let { parseJson<AniPMBrowseDto>(it) }
+        val fallbackItems = browse?.items.orEmpty().mapNotNull { it.toSearchResponse() }
         return newHomePageResponse(
             list = HomePageList(
                 name = request.name,
-                list = items,
+                list = fallbackItems,
             ),
-            hasNext = hasNext,
+            hasNext = browse?.hasNextPage == true,
         )
     }
 
@@ -137,7 +154,13 @@ class AniPMProvider : MainAPI() {
             variables = mapOf("search" to trimmed),
         )
 
-        return response?.data?.page?.media.orEmpty().mapNotNull { it.toSearchResponse() }
+        val anilistItems = response?.data?.page?.media.orEmpty().mapNotNull { it.toSearchResponse() }
+        if (anilistItems.isNotEmpty()) return anilistItems
+
+        // Fallback to anipm.pk search API
+        val searchJson = safeGetText("$mainUrl/api/anime/search?q=${encode(trimmed)}") ?: return emptyList()
+        val searchRes = parseJson<AniPMBrowseDto>(searchJson)
+        return searchRes?.items.orEmpty().mapNotNull { it.toSearchResponse() }
     }
 
     // =========================================================================
@@ -147,40 +170,43 @@ class AniPMProvider : MainAPI() {
         val anilistId = extractAniListId(url)
             ?: throw ErrorLoadingException("Could not read anime ID from link: $url")
 
-        val gql = """
-            query (${'$'}id: Int) {
-                Media(id: ${'$'}id, type: ANIME) {
-                    id
-                    format
-                    status
-                    seasonYear
-                    episodes
-                    description(asHtml: false)
-                    genres
-                    title { english romaji }
-                    coverImage { extraLarge large }
-                    bannerImage
-                    startDate { year }
-                    nextAiringEpisode { episode }
+        // Fetch full anime details + episodes from anipm.pk first (fast GET)
+        val siteData = fetchAniPMDetails(anilistId)
+
+        // Also fetch AniList metadata if needed (or as fallback)
+        val media = if (siteData?.title.isNullOrBlank()) {
+            val gql = """
+                query (${'$'}id: Int) {
+                    Media(id: ${'$'}id, type: ANIME) {
+                        id
+                        format
+                        status
+                        seasonYear
+                        episodes
+                        description(asHtml: false)
+                        genres
+                        title { english romaji }
+                        coverImage { extraLarge large }
+                        bannerImage
+                        startDate { year }
+                        nextAiringEpisode { episode }
+                    }
                 }
-            }
-        """.trimIndent()
+            """.trimIndent()
+            queryAniList(query = gql, variables = mapOf("id" to anilistId))?.data?.media
+        } else {
+            null
+        }
 
-        val media = queryAniList(
-            query = gql,
-            variables = mapOf("id" to anilistId),
-        )?.data?.media ?: throw ErrorLoadingException("Failed to load anime details from AniList")
-
-        val title = media.title?.english?.takeIf { it.isNotBlank() }
-            ?: media.title?.romaji?.takeIf { it.isNotBlank() }
+        val title = siteData?.title?.takeIf { it.isNotBlank() }
+            ?: media?.title?.english?.takeIf { it.isNotBlank() }
+            ?: media?.title?.romaji?.takeIf { it.isNotBlank() }
             ?: "Anime #$anilistId"
 
-        val tvType = mapTvType(media.format)
+        val tvType = mapTvType(siteData?.type ?: media?.format)
         val subEpisodes = mutableListOf<Episode>()
         val dubEpisodes = mutableListOf<Episode>()
 
-        // Try fetching episode availability (Sub & Dub) from anipm.pk
-        val siteData = fetchAniPMDetails(anilistId)
         val siteEpisodes = siteData?.episodes.orEmpty()
 
         if (siteEpisodes.isNotEmpty()) {
@@ -201,7 +227,7 @@ class AniPMProvider : MainAPI() {
 
                 if (hasSub) {
                     subEpisodes.add(
-                        newEpisode("$anilistId|$epLabel|sub") {
+                        newEpisode("$mainUrl/watch/$anilistId/$epLabel/sub") {
                             this.name = epName
                             this.episode = epInt
                         },
@@ -209,14 +235,14 @@ class AniPMProvider : MainAPI() {
                 }
                 if (hasDub) {
                     dubEpisodes.add(
-                        newEpisode("$anilistId|$epLabel|dub") {
+                        newEpisode("$mainUrl/watch/$anilistId/$epLabel/dub") {
                             this.name = epName
                             this.episode = epInt
                         },
                     )
                 }
             }
-        } else {
+        } else if (media != null) {
             // Fallback: build episode list using AniList's episode count
             val totalEps = media.episodes
                 ?: media.nextAiringEpisode?.episode?.minus(1)?.coerceAtLeast(1)
@@ -224,7 +250,7 @@ class AniPMProvider : MainAPI() {
 
             for (epNum in 1..totalEps) {
                 subEpisodes.add(
-                    newEpisode("$anilistId|$epNum|sub") {
+                    newEpisode("$mainUrl/watch/$anilistId/$epNum/sub") {
                         this.name = if (tvType == TvType.AnimeMovie && totalEps == 1) {
                             "Full Movie"
                         } else {
@@ -236,22 +262,26 @@ class AniPMProvider : MainAPI() {
             }
         }
 
-        val cleanPlot = media.description
+        val cleanPlot = (siteData?.synopsis ?: media?.description)
             ?.replace(Regex("<[^>]+>"), "")
             ?.trim()
             ?.takeIf { it.isNotBlank() }
 
+        val poster = absoluteUrl(siteData?.poster)
+            ?: media?.coverImage?.extraLarge
+            ?: media?.coverImage?.large
+
         return newAnimeLoadResponse(
             name = title,
-            url = "anilist:$anilistId",
+            url = "$mainUrl/anime/ani/$anilistId",
             type = tvType,
         ) {
-            this.posterUrl = media.coverImage?.extraLarge ?: media.coverImage?.large
-            this.backgroundPosterUrl = media.bannerImage
-            this.year = media.seasonYear ?: media.startDate?.year
+            this.posterUrl = poster
+            this.backgroundPosterUrl = absoluteUrl(siteData?.banner) ?: media?.bannerImage
+            this.year = siteData?.year ?: media?.seasonYear ?: media?.startDate?.year
             this.plot = cleanPlot
-            this.tags = media.genres?.filter { it.isNotBlank() }
-            this.showStatus = mapStatus(media.status)
+            this.tags = (siteData?.genres ?: media?.genres)?.filter { it.isNotBlank() }
+            this.showStatus = mapStatus(siteData?.status ?: media?.status)
             if (subEpisodes.isNotEmpty()) {
                 addEpisodes(DubStatus.Subbed, subEpisodes)
             }
@@ -270,12 +300,21 @@ class AniPMProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit,
     ): Boolean {
-        val parts = data.split("|")
-        if (parts.size < 2) return false
-
-        val anilistId = parts[0].trim()
-        val epLabel = parts[1].trim()
-        val preferredLang = parts.getOrNull(2)?.trim()?.lowercase() ?: "sub"
+        val watchMatch = Regex("""/watch/(\d+)/([^/]+)/([^/?#]+)""").find(data)
+        val anilistId: String
+        val epLabel: String
+        val preferredLang: String
+        if (watchMatch != null) {
+            anilistId = watchMatch.groupValues[1]
+            epLabel = watchMatch.groupValues[2]
+            preferredLang = watchMatch.groupValues[3].lowercase()
+        } else {
+            val parts = data.split("|")
+            if (parts.size < 2) return false
+            anilistId = parts[0].trim()
+            epLabel = parts[1].trim()
+            preferredLang = parts.getOrNull(2)?.trim()?.lowercase() ?: "sub"
+        }
 
         val bootstrapUrl =
             "$mainUrl/api/anime/playback-bootstrap/anilist/${encode(anilistId)}?ep=${encode(epLabel)}&lang=${encode(preferredLang)}"
@@ -468,20 +507,36 @@ class AniPMProvider : MainAPI() {
 
         return newAnimeSearchResponse(
             name = displayTitle,
-            url = "anilist:$mediaId",
+            url = "$mainUrl/anime/ani/$mediaId",
             type = mapTvType(format),
         ) {
             this.posterUrl = coverImage?.extraLarge ?: coverImage?.large
         }
     }
 
+    private fun AniPMBrowseItemDto.toSearchResponse(): SearchResponse? {
+        val aniId = anilistId?.toIntOrNull() ?: id ?: return null
+        val displayTitle = title?.takeIf { it.isNotBlank() } ?: return null
+        return newAnimeSearchResponse(
+            name = displayTitle,
+            url = "$mainUrl/anime/ani/$aniId",
+            type = mapTvType(type),
+        ) {
+            this.posterUrl = absoluteUrl(poster)
+        }
+    }
+
+    private fun absoluteUrl(path: String?): String? {
+        if (path.isNullOrBlank()) return null
+        return if (path.startsWith("http")) path else "$mainUrl${if (path.startsWith("/")) "" else "/"}$path"
+    }
+
     private fun extractAniListId(url: String): Int? {
         val cleaned = url.trim()
-        if (cleaned.startsWith("anilist:")) {
-            return cleaned.removePrefix("anilist:").toIntOrNull()
-        }
-        val match = Regex("""(?:anilist\.co/anime/|/anime/ani/|/)(\d+)""").find(cleaned)
-        return match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: cleaned.toIntOrNull()
+        val match = Regex("""(?:anilist\.co/anime/|/anime/ani/|anilist:)(\d+)""").find(cleaned)
+        return match?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("""(\d+)$""").find(cleaned)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: cleaned.toIntOrNull()
     }
 
     private fun mapTvType(format: String?): TvType {
@@ -664,7 +719,30 @@ class AniPMProvider : MainAPI() {
     )
 
     @JsonIgnoreProperties(ignoreUnknown = true)
+    data class AniPMBrowseDto(
+        val items: List<AniPMBrowseItemDto>? = null,
+        val hasNextPage: Boolean? = null,
+    )
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class AniPMBrowseItemDto(
+        val id: Int? = null,
+        val anilistId: String? = null,
+        val title: String? = null,
+        val poster: String? = null,
+        val type: String? = null,
+    )
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
     data class AniPMAnimeDto(
+        val title: String? = null,
+        val poster: String? = null,
+        val banner: String? = null,
+        val synopsis: String? = null,
+        val status: String? = null,
+        val type: String? = null,
+        val year: Int? = null,
+        val genres: List<String>? = null,
         val episodes: List<AniPMEpisodeDto>? = null,
     )
 

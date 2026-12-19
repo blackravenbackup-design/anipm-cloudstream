@@ -1,5 +1,5 @@
 // Increase this number by 1 whenever you update the extension code
-version = 2
+version = 3
 
 cloudstream {
     // Description shown inside the CloudStream app
