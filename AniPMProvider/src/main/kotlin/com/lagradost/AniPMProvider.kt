@@ -24,6 +24,7 @@ import com.lagradost.cloudstream3.newAnimeLoadResponse
 import com.lagradost.cloudstream3.newAnimeSearchResponse
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
+import com.lagradost.cloudstream3.newSubtitleFile
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
@@ -303,6 +304,13 @@ class AniPMProvider : MainAPI() {
         }
 
         var foundAny = false
+
+        // 1. Try Beta Server direct multi-audio M3U8 first (fast, no embed needed)
+        if (emitBetaServer(anilistId, epLabel, callback)) {
+            foundAny = true
+        }
+
+        // 2. Try Settlar channels (resolves embed.settlar.io/api/embed/session -> M3U8 + subtitles)
         for ((channel, label) in channels) {
             val sessionUrl = "$mainUrl/api/anime/settlar/session" +
                 "?selection=${encode(selection)}" +
@@ -315,11 +323,39 @@ class AniPMProvider : MainAPI() {
             val session = parseJson<SettlarSessionResponse>(sessionJson) ?: continue
             val embedUrl = session.embedUrl?.takeIf { it.isNotBlank() } ?: continue
 
+            val resolved = resolveSettlarEmbed(embedUrl)
+            val resolvedSource = resolved?.source?.takeIf { it.startsWith("http") }
+            if (resolvedSource != null) {
+                foundAny = true
+                val settlarHeaders = mapOf(
+                    "Referer" to "https://embed.settlar.io/",
+                    "User-Agent" to desktopUserAgent,
+                )
+                resolved.subtitles.orEmpty().forEach { sub ->
+                    val subUrl = sub.url?.takeIf { it.startsWith("http") } ?: return@forEach
+                    try {
+                        subtitleCallback(
+                            newSubtitleFile(sub.label ?: "English", subUrl) {
+                                this.headers = settlarHeaders
+                            },
+                        )
+                    } catch (_: Exception) {}
+                }
+                emitDirectStream(
+                    streamUrl = resolvedSource,
+                    label = "$name - $label",
+                    refererUrl = "https://embed.settlar.io/",
+                    callback = callback,
+                )
+                continue
+            }
+
             if (isDirectStream(embedUrl)) {
                 foundAny = true
                 emitDirectStream(
                     streamUrl = embedUrl,
                     label = "$name - $label",
+                    refererUrl = "$mainUrl/",
                     callback = callback,
                 )
             } else {
@@ -480,6 +516,7 @@ class AniPMProvider : MainAPI() {
     private suspend fun emitDirectStream(
         streamUrl: String,
         label: String,
+        refererUrl: String = "$mainUrl/",
         callback: (ExtractorLink) -> Unit,
     ) {
         val isM3u8 = streamUrl.lowercase().contains(".m3u8")
@@ -490,14 +527,74 @@ class AniPMProvider : MainAPI() {
                 url = streamUrl,
                 type = if (isM3u8) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO,
             ) {
-                this.referer = "$mainUrl/"
+                this.referer = refererUrl
                 this.quality = Qualities.Unknown.value
                 this.headers = mapOf(
-                    "Referer" to "$mainUrl/",
+                    "Referer" to refererUrl,
                     "User-Agent" to desktopUserAgent,
                 )
             },
         )
+    }
+
+    private suspend fun resolveSettlarEmbed(embedUrl: String): SettlarStreamResponse? {
+        val token = Regex("""t=([^&]+)""").find(embedUrl)?.groupValues?.getOrNull(1) ?: return null
+        val apiUrl = "https://embed.settlar.io/api/embed/session?t=$token"
+        return try {
+            val headers = mapOf(
+                "User-Agent" to desktopUserAgent,
+                "Accept" to "application/json",
+                "Referer" to "https://embed.settlar.io/embed/v1",
+            )
+            var res = app.get(apiUrl, headers = headers)
+            if (res.code == 403 || res.code == 503) {
+                res = app.get(apiUrl, headers = headers, interceptor = cloudflareKiller)
+            }
+            if (res.isSuccessful) parseJson<SettlarStreamResponse>(res.text) else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun emitBetaServer(
+        anilistId: String,
+        epLabel: String,
+        callback: (ExtractorLink) -> Unit,
+    ): Boolean {
+        val epNum = epLabel.toDoubleOrNull()?.toInt() ?: return false
+        val infoJson = safeGetText("$mainUrl/api/anime/beta-server/$anilistId") ?: return false
+        val info = parseJson<BetaServerResponse>(infoJson) ?: return false
+        if (info.available != true) return false
+        if (epNum !in info.episodes.orEmpty()) return false
+
+        val watchPath = info.path?.removePrefix("/watch/")?.takeIf { it.isNotBlank() } ?: return false
+        val split = watchPath.lastIndexOf('-')
+        if (split <= 0) return false
+        val origin = info.origin?.removeSuffix("/")?.takeIf { it.isNotBlank() } ?: return false
+        val slug = watchPath.substring(0, split)
+        val betaId = watchPath.substring(split + 1)
+        val masterUrl = "$origin/hls/$betaId-$slug/E${"%04d".format(epNum)}/master.m3u8"
+
+        val headers = mapOf(
+            "User-Agent" to desktopUserAgent,
+            "Accept" to "*/*",
+            "Referer" to "$origin/",
+        )
+        val verified = try {
+            val res = app.get(masterUrl, headers = headers)
+            res.code == 200 && res.text.startsWith("#EXTM3U")
+        } catch (_: Exception) {
+            false
+        }
+        if (!verified) return false
+
+        emitDirectStream(
+            streamUrl = masterUrl,
+            label = "$name - Multi Audio (HLS)",
+            refererUrl = "$origin/",
+            callback = callback,
+        )
+        return true
     }
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
@@ -606,5 +703,25 @@ class AniPMProvider : MainAPI() {
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class SettlarSessionResponse(
         val embedUrl: String? = null,
+    )
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class SettlarStreamResponse(
+        val source: String? = null,
+        val subtitles: List<SettlarSubtitleDto>? = null,
+    )
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class SettlarSubtitleDto(
+        val label: String? = null,
+        val url: String? = null,
+    )
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    data class BetaServerResponse(
+        val available: Boolean? = null,
+        val origin: String? = null,
+        val path: String? = null,
+        val episodes: List<Int>? = null,
     )
 }
