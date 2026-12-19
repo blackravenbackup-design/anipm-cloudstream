@@ -331,10 +331,18 @@ class AniPMProvider : MainAPI() {
                     add("dub" to "Dub (Soft)")
                     if (pkg?.dubhard == true) add("dubhard" to "Dub (Hard)")
                 }
+                if (bootstrap.availability?.sub == true) {
+                    add("sub" to "Sub (Soft)")
+                    if (pkg?.subhard == true) add("subhard" to "Sub (Hard)")
+                }
             } else {
                 if (bootstrap.availability?.sub == true) {
                     add("sub" to "Sub (Soft)")
                     if (pkg?.subhard == true) add("subhard" to "Sub (Hard)")
+                }
+                if (bootstrap.availability?.dub == true) {
+                    add("dub" to "Dub (Soft)")
+                    if (pkg?.dubhard == true) add("dubhard" to "Dub (Hard)")
                 }
             }
             if (isEmpty()) {
@@ -428,6 +436,17 @@ class AniPMProvider : MainAPI() {
                     )
                 }
             }
+        }
+
+        // 3. Try MegaPlay backup via CloudStream's built-in extractors
+        try {
+            val backupUrl = "https://megaplay.buzz/stream/ani/$anilistId/$epLabel/$preferredLang"
+            loadExtractor(backupUrl, "$mainUrl/", subtitleCallback) { link ->
+                foundAny = true
+                callback(link)
+            }
+        } catch (_: Exception) {
+            // Ignore backup extractor errors
         }
 
         return foundAny
