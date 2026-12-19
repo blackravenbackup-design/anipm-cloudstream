@@ -1,6 +1,7 @@
 package com.lagradost
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.lagradost.cloudstream3.DubStatus
@@ -512,12 +513,9 @@ class AniPMProvider : MainAPI() {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class AniListData(
-        val Page: AniListPage? = null,
-        val Media: AniListMedia? = null,
-    ) {
-        val page: AniListPage? get() = Page
-        val media: AniListMedia? get() = Media
-    }
+        @JsonProperty("Page") val page: AniListPage? = null,
+        @JsonProperty("Media") val media: AniListMedia? = null,
+    )
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     data class AniListPage(
