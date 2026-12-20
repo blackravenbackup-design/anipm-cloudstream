@@ -1,4 +1,4 @@
 rootProject.name = "AniPM-CloudStream"
 
 // Include the AniPMProvider extension module
-include(":AniPMProvider", ":CircleFTPProvider")
+include(":AniPMProvider", ":CircleFTPProvider", ":ArrowTVProvider")
