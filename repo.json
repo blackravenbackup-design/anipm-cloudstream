@@ -1,0 +1,8 @@
+{
+  "name": "AniPM Extension Repository",
+  "description": "CloudStream 3 repository for the AniPM anime extension (anipm.pk)",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/blackravenbackup-design/anipm-cloudstream/builds/plugins.json"
+  ]
+}

@@ -1,0 +1,91 @@
+[
+    {
+        "iconUrl": "https://anipm.pk/favicon.ico",
+        "fileHash": "sha256-e4ac325e49e3b7267d1d0d47b12f5eaab96e84f74b925bcd53eea7782ed4944d",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/blackravenbackup-design/anipm-cloudstream",
+        "fileSize": 53057,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "AniPM"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "version": 5,
+        "internalName": "AniPMProvider",
+        "description": "Watch Anime, Anime Movies, and OVAs from AniPM (anipm.pk)",
+        "url": "https://raw.githubusercontent.com/blackravenbackup-design/anipm-cloudstream/builds/AniPMProvider.cs3",
+        "name": "AniPMProvider"
+    },
+    {
+        "iconUrl": "http://new.circleftp.net/logo192.png",
+        "fileHash": "sha256-87977d9c1119fc07aed940f179b6a3aec3a807905bf41d23e6ece4745ea9e877",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/blackravenbackup-design/anipm-cloudstream",
+        "fileSize": 21217,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "AniPM"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "CircleFTPProvider",
+        "description": "CircleFTP (new.circleftp.net) - Anime Series, Animation Movies, English Movies & TV Series",
+        "url": "https://raw.githubusercontent.com/blackravenbackup-design/anipm-cloudstream/builds/CircleFTPProvider.cs3",
+        "name": "CircleFTPProvider"
+    },
+    {
+        "iconUrl": "https://9ime.live/icon.svg",
+        "fileHash": "sha256-fb1546d67d015cb08aa95e035e7604151e3dd9463e4be466b69983477a2bd729",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/blackravenbackup-design/anipm-cloudstream",
+        "fileSize": 33106,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "AniPM"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "version": 1,
+        "internalName": "NineImeProvider",
+        "description": "Watch Anime (Sub, Dub & Hindi) in HD from 9ime (9ime.live)",
+        "url": "https://raw.githubusercontent.com/blackravenbackup-design/anipm-cloudstream/builds/NineImeProvider.cs3",
+        "name": "NineImeProvider"
+    },
+    {
+        "iconUrl": "https://2dhive.com/favicon-32.png",
+        "fileHash": "sha256-0ba970e900cdb0942da4f54554b7f8c8086bf2ffb145a2684390d3baacd43a6c",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/blackravenbackup-design/anipm-cloudstream",
+        "fileSize": 42688,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "AniPM"
+        ],
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "version": 1,
+        "internalName": "TwoDhiveProvider",
+        "description": "Watch Anime (Sub & Dub) from 2Dhive (2dhive.com)",
+        "url": "https://raw.githubusercontent.com/blackravenbackup-design/anipm-cloudstream/builds/TwoDhiveProvider.cs3",
+        "name": "TwoDhiveProvider"
+    }
+]
